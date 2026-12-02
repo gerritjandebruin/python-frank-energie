@@ -61,6 +61,7 @@ from .models import (
     ContractPriceResolutionChangeResult,
     ContractPriceResolutionState,
     EnodeChargers,
+    EnodeSessionsTotals,
     EnodeVehicle,
     EnodeVehicles,
     Invoices,
@@ -3850,6 +3851,49 @@ class FrankEnergie:
             raise
         except Exception as err:
             raise RequestException("Failed to parse enodeVehicles inventory.") from err
+
+    ENODE_SESSIONS_TOTALS_QUERY = """
+        query EnodeSessions {
+            enodeSessions {
+                totalChargedEnergy
+                totalSavings
+                totalSmartChargingBonus
+                totalCongestionCompensation {
+                    amount
+                    isProvisional
+                }
+            }
+        }
+        """
+    ENODE_SESSIONS_TOTALS_OPERATIONNAME = "EnodeSessions"
+
+    async def enode_sessions_totals(self) -> EnodeSessionsTotals | None:
+        """Get the account-wide Smart Charging totals over all Enode charging sessions.
+
+        Returns the charged energy, savings, Smart Charging bonus and grid-congestion
+        compensation. An explicitly null ``enodeSessions`` object is returned as None.
+
+        Raises:
+            AuthRequiredException: If the client is not authenticated.
+            RequestException: If the response is missing or malformed.
+        """
+        if not self.is_authenticated:
+            raise AuthRequiredException("Authentication is required.")
+
+        query = FrankEnergieQuery(self.ENODE_SESSIONS_TOTALS_QUERY, self.ENODE_SESSIONS_TOTALS_OPERATIONNAME, {})
+        response = await self._query(query)
+        data = response.get("data") if isinstance(response, dict) else None
+        if not isinstance(data, dict) or "enodeSessions" not in data:
+            raise RequestException("Missing enodeSessions in response.")
+        sessions = data["enodeSessions"]
+        if sessions is None:
+            return None
+        if not isinstance(sessions, dict):
+            raise RequestException("Invalid enodeSessions in response.")
+        try:
+            return EnodeSessionsTotals.from_dict(sessions)
+        except ValueError as err:
+            raise RequestException("Failed to parse enodeSessions totals.") from err
 
     def _validate_not_future_date(self, value: date) -> None:
         if value > datetime.now(UTC).date():

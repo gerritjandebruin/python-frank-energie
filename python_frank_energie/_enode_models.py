@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import datetime  # noqa: TC003 - runtime resolution of dataclass annotations
 
@@ -284,3 +285,71 @@ class EnodeChargers:
     def as_dict(self) -> dict[str, EnodeCharger]:
         """Return only chargers with smart charging enabled as a dict keyed by charger ID."""
         return {charger.id: charger for charger in self.chargers if charger.charge_settings.is_smart_charging_enabled}
+
+
+def _optional_number(data: dict, key: str) -> float | None:
+    """Return a selected numeric field, keeping an explicit null as None.
+
+    Raises:
+        ValueError: If the field is missing or not a finite number.
+    """
+    if key not in data:
+        raise ValueError(f"Missing {key}")
+    value = data[key]
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        raise ValueError(f"Invalid {key}")
+    return float(value)
+
+
+@dataclass(frozen=True)
+class EnodeCongestionCompensation(DictLikeMixin):
+    """Grid-congestion compensation earned with Smart Charging.
+
+    ``is_provisional`` stays True until Frank Energie has settled the amount.
+    """
+
+    amount: float | None
+    is_provisional: bool | None
+
+    @classmethod
+    def from_dict(cls, data: dict) -> EnodeCongestionCompensation:
+        """Create an instance from a ``totalCongestionCompensation`` object."""
+        if "isProvisional" not in data:
+            raise ValueError("Missing isProvisional")
+        is_provisional = data["isProvisional"]
+        if is_provisional is not None and not isinstance(is_provisional, bool):
+            raise ValueError("Invalid isProvisional")
+        return cls(amount=_optional_number(data, "amount"), is_provisional=is_provisional)
+
+
+@dataclass(frozen=True)
+class EnodeSessionsTotals(DictLikeMixin):
+    """Account-wide Smart Charging totals over all Enode charging sessions."""
+
+    total_charged_energy: float | None
+    total_savings: float | None
+    total_smart_charging_bonus: float | None
+    total_congestion_compensation: EnodeCongestionCompensation | None
+
+    @classmethod
+    def from_dict(cls, data: dict) -> EnodeSessionsTotals:
+        """Create an instance from the ``enodeSessions`` object.
+
+        Raises:
+            ValueError: If a selected field is missing or has an unexpected type.
+        """
+        if "totalCongestionCompensation" not in data:
+            raise ValueError("Missing totalCongestionCompensation")
+        compensation = data["totalCongestionCompensation"]
+        if compensation is not None and not isinstance(compensation, dict):
+            raise ValueError("Invalid totalCongestionCompensation")
+        return cls(
+            total_charged_energy=_optional_number(data, "totalChargedEnergy"),
+            total_savings=_optional_number(data, "totalSavings"),
+            total_smart_charging_bonus=_optional_number(data, "totalSmartChargingBonus"),
+            total_congestion_compensation=(
+                None if compensation is None else EnodeCongestionCompensation.from_dict(compensation)
+            ),
+        )
